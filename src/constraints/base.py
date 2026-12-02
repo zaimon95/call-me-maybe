@@ -26,10 +26,11 @@ class Constraint(ABC):
     def advance(self, token_id: int) -> None:
         """Update the state after a token has been accepted.
 
-        TODO: default behaviour = append the token text to
-        self.generated; override if a constraint needs more state.
+        Default behaviour: append the token text to self.generated.
+        A constraint that needs more state overrides this method and
+        calls super().advance(token_id) first.
         """
-        raise NotImplementedError
+        self.generated += self.vocab.text(token_id)
 
     @abstractmethod
     def is_complete(self) -> bool:

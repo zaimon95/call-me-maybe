@@ -1,10 +1,155 @@
 """Tests for constraints, WITHOUT the model.
 
-Tip: build a tiny fake Vocabulary (10-20 tokens) so tests are instant
-and you can check exactly which tokens are allowed at each state.
-
-TODO:
-- ChoiceConstraint: prefixes, options that prefix each other
-- NumberConstraint: "-", "3.", "1e5", rejects "1.2.3", "--1"
-- StringConstraint: escapes, closing quote, special characters
+A tiny fake vocabulary is written to a temporary file, encoded exactly
+like Qwen's (GPT-2 byte-level characters), so these tests run in a few
+milliseconds and show precisely which tokens are allowed at each step.
+Run with: uv run pytest
 """
+
+import json
+from pathlib import Path
+
+import pytest
+
+from src.constraints import ChoiceConstraint, Constraint, NumberConstraint
+from src.errors import GenerationError
+from src.vocabulary import Vocabulary, _unicode_to_byte
+
+TOKENS = [
+    # function names
+    "fn", "_add", "_numbers", '"', "f", "_",
+    # booleans
+    "tr", "ue", "true", "false",
+    # numbers
+    "0", "1", "2", "3", "12", "-", ".", "e", "E", "+", " ", " 4", " -",
+    # terminators and noise
+    ",", "}", "},", "hello", " hello",
+]
+
+
+@pytest.fixture
+def vocab(tmp_path: Path) -> Vocabulary:
+    """Write TOKENS as a Qwen-style vocab file and load it."""
+    char_of = {byte: char for char, byte in _unicode_to_byte().items()}
+
+    def encode(text: str) -> str:
+        return "".join(char_of[byte] for byte in text.encode("utf-8"))
+
+    path = tmp_path / "vocab.json"
+    content = {encode(text): index for index, text in enumerate(TOKENS)}
+    path.write_text(json.dumps(content), encoding="utf-8")
+    return Vocabulary(str(path), len(TOKENS) + 2)
+
+
+def allowed(constraint: Constraint) -> set[str]:
+    """Texts of the tokens allowed at this step."""
+    mask = constraint.allowed_mask()
+    return {constraint.vocab.text(i) for i in range(len(mask)) if mask[i]}
+
+
+def feed(constraint: Constraint, *texts: str) -> None:
+    """Advance the constraint with the tokens having these texts."""
+    for text in texts:
+        assert text in allowed(constraint), (constraint.generated, text)
+        constraint.advance(TOKENS.index(text))
+
+
+# --------------------------------------------------------------------------
+# ChoiceConstraint
+# --------------------------------------------------------------------------
+
+def test_choice_only_prefixes(vocab: Vocabulary) -> None:
+    """At the start, only beginnings of an option are allowed."""
+    choice = ChoiceConstraint(vocab, ["fn_add", "fn_add_numbers"], '"')
+    assert allowed(choice) == {"fn", "f"}
+
+
+def test_choice_short_option(vocab: Vocabulary) -> None:
+    """'fn_add' then the quote: finished, value without the quote."""
+    choice = ChoiceConstraint(vocab, ["fn_add", "fn_add_numbers"], '"')
+    feed(choice, "fn", "_add")
+    assert allowed(choice) == {"_numbers", "_", '"'}
+    assert not choice.is_complete()
+    feed(choice, '"')
+    assert choice.is_complete()
+    assert choice.value() == "fn_add"
+
+
+def test_choice_long_option(vocab: Vocabulary) -> None:
+    """The longer name is still reachable after the shorter one."""
+    choice = ChoiceConstraint(vocab, ["fn_add", "fn_add_numbers"], '"')
+    feed(choice, "fn", "_add", "_numbers", '"')
+    assert choice.value() == "fn_add_numbers"
+
+
+def test_choice_without_terminator(vocab: Vocabulary) -> None:
+    """Booleans need no terminator: neither is a prefix of the other."""
+    choice = ChoiceConstraint(vocab, ["true", "false"])
+    feed(choice, "tr", "ue")
+    assert choice.is_complete()
+    assert choice.value() == "true"
+
+
+# --------------------------------------------------------------------------
+# NumberConstraint
+# --------------------------------------------------------------------------
+
+def test_number_start(vocab: Vocabulary) -> None:
+    """A number can start with a digit, a minus or one space; never
+    with '.', 'e', '+' or the terminator."""
+    number = NumberConstraint(vocab, ",")
+    assert allowed(number) == {
+        "0", "1", "2", "3", "12", "-", " ", " 4", " -"}
+
+
+def test_number_simple(vocab: Vocabulary) -> None:
+    """'12' then ',': the terminator is only allowed once complete."""
+    number = NumberConstraint(vocab, ",")
+    feed(number, "12")
+    assert "," in allowed(number)
+    feed(number, ",")
+    assert number.is_complete()
+    assert number.value() == 12.0
+
+
+def test_number_terminator_not_allowed_too_early(vocab: Vocabulary) -> None:
+    """After '-', '1.' or '2e' the number is unfinished."""
+    for prefix in (["-"], ["1", "."], ["2", "e"]):
+        number = NumberConstraint(vocab, ",")
+        feed(number, *prefix)
+        assert "," not in allowed(number)
+
+
+def test_number_negative_decimal(vocab: Vocabulary) -> None:
+    """' -3.0}' with a leading space: the space is not in the value."""
+    number = NumberConstraint(vocab, "}")
+    feed(number, " -", "3", ".", "0", "}")
+    assert number.value() == -3.0
+
+
+def test_number_exponent(vocab: Vocabulary) -> None:
+    """'1e+2' is 100.0; a second exponent is refused."""
+    number = NumberConstraint(vocab, "}")
+    feed(number, "1", "e", "+", "2")
+    assert "e" not in allowed(number)
+    feed(number, "}")
+    assert number.value() == 100.0
+
+
+def test_number_refuses_invalid(vocab: Vocabulary) -> None:
+    """No second dot, no double minus, no space in the middle."""
+    number = NumberConstraint(vocab, ",")
+    feed(number, "1", ".", "2")
+    assert "." not in allowed(number)
+    assert " 4" not in allowed(number)
+    minus = NumberConstraint(vocab, ",")
+    feed(minus, "-")
+    assert "-" not in allowed(minus)
+
+
+def test_number_too_large(vocab: Vocabulary) -> None:
+    """1e999 is not a finite float: it would be written as Infinity."""
+    number = NumberConstraint(vocab, "}")
+    feed(number, "1", "e", "3", "3", "3", "}")
+    with pytest.raises(GenerationError):
+        number.value()
