@@ -11,7 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from src.constraints import ChoiceConstraint, Constraint, NumberConstraint
+from src.constraints import (
+    BooleanConstraint,
+    ChoiceConstraint,
+    Constraint,
+    NumberConstraint,
+    StringConstraint,
+)
 from src.errors import GenerationError
 from src.vocabulary import Vocabulary, _unicode_to_byte
 
@@ -24,6 +30,11 @@ TOKENS = [
     "0", "1", "2", "3", "12", "-", ".", "e", "E", "+", " ", " 4", " -",
     # terminators and noise
     ",", "}", "},", "hello", " hello",
+    # strings
+    ' "', '",', '"}', '"Hi', " world", "\\", '\\"', "n", "\n", 'a"b',
+    '""', "é",
+    # spaced booleans
+    " true", " false",
 ]
 
 
@@ -153,3 +164,83 @@ def test_number_too_large(vocab: Vocabulary) -> None:
     feed(number, "1", "e", "3", "3", "3", "}")
     with pytest.raises(GenerationError):
         number.value()
+
+
+# --------------------------------------------------------------------------
+# StringConstraint
+# --------------------------------------------------------------------------
+
+def test_string_must_open_with_quote(vocab: Vocabulary) -> None:
+    """Before the opening quote: only tokens starting with a quote or
+    a space + quote. '",' is valid here: a string starting with ','."""
+    string = StringConstraint(vocab, ",")
+    assert allowed(string) == {'"', ' "', '"Hi', '""', '",', '"}'}
+
+
+def test_string_simple(vocab: Vocabulary) -> None:
+    """' "' + 'hello' + ' world' + '",' gives 'hello world'."""
+    string = StringConstraint(vocab, ",")
+    feed(string, ' "', "hello", " world", '",')
+    assert string.is_complete()
+    assert string.value() == "hello world"
+
+
+def test_string_quote_glued_to_content(vocab: Vocabulary) -> None:
+    """A token can open the string AND start its content."""
+    string = StringConstraint(vocab, "}")
+    feed(string, '"Hi', '"}')
+    assert string.value() == "Hi"
+
+
+def test_string_empty(vocab: Vocabulary) -> None:
+    """The empty string is a valid value."""
+    string = StringConstraint(vocab, "}")
+    feed(string, '""', "}")
+    assert string.value() == ""
+
+
+def test_string_refuses_raw_control_and_inner_quote(vocab: Vocabulary) -> None:
+    """A raw newline is invalid JSON; 'a"b' would close then break."""
+    string = StringConstraint(vocab, ",")
+    feed(string, '"')
+    assert "\n" not in allowed(string)
+    assert 'a"b' not in allowed(string)
+    assert "é" in allowed(string)
+
+
+def test_string_escapes(vocab: Vocabulary) -> None:
+    """'\\"' is a quote inside the text, '\\' + 'n' a newline."""
+    string = StringConstraint(vocab, "}")
+    feed(string, '"', '\\"', "hello", "\\", "n", '"}')
+    assert string.value() == '"hello\n'
+
+
+def test_string_terminator_only_after_closing(vocab: Vocabulary) -> None:
+    """',' inside the string is content, not the end of the value."""
+    string = StringConstraint(vocab, ",")
+    feed(string, '"', ",")
+    assert not string.is_complete()
+    feed(string, '"', ",")
+    assert string.is_complete()
+    assert string.value() == ","
+
+
+# --------------------------------------------------------------------------
+# BooleanConstraint
+# --------------------------------------------------------------------------
+
+def test_boolean_with_space(vocab: Vocabulary) -> None:
+    """' true' then the terminator gives True."""
+    boolean = BooleanConstraint(vocab, "}")
+    feed(boolean, " true", "}")
+    assert boolean.is_complete()
+    assert boolean.value() is True
+
+
+def test_boolean_false_in_pieces(vocab: Vocabulary) -> None:
+    """'false' then ',' gives False; nothing else is allowed before."""
+    boolean = BooleanConstraint(vocab, ",")
+    assert "hello" not in allowed(boolean)
+    feed(boolean, "false", ",")
+    assert boolean.value() is False
+    

@@ -19,6 +19,11 @@ BoolMask = npt.NDArray[np.bool_]
 # Every character that may appear somewhere in a JSON number.
 NUMBER_CHARS = frozenset("0123456789-+.eE")
 
+# Characters allowed right after a backslash in a JSON string. The
+# \uXXXX form is left out on purpose: the model can write any Unicode
+# character directly, so it is never needed.
+ESCAPE_CHARS = frozenset('"\\/bfnrt')
+
 
 def _unicode_to_byte() -> dict[str, int]:
     """Return the GPT-2 table: printable character -> original byte.
@@ -112,6 +117,11 @@ class Vocabulary:
           no backslash, no control character.
         - quote_mask: contains a double quote (candidates to close a
           string).
+        - string_special_mask: contains a quote or a backslash, and no
+          control character: the only tokens StringConstraint has to
+          check character by character (open, close, escape).
+        - escape_start_mask: starts with a character that may follow
+          a backslash (n, t, ", \\ ...): candidates after a "\\".
 
         Also builds ids_by_text: real text -> ids of the usable tokens
         with exactly that text (several ids can share the same text).
@@ -129,6 +139,12 @@ class Vocabulary:
                 char in '"\\' or ord(char) < 0x20 for char in text))
         self.quote_mask = self.usable_mask & self._mask(
             lambda _, text: '"' in text)
+        no_control = self._mask(
+            lambda _, text: all(ord(char) >= 0x20 for char in text))
+        self.string_special_mask = self.usable_mask & no_control & self._mask(
+            lambda _, text: '"' in text or "\\" in text)
+        self.escape_start_mask = self.usable_mask & no_control & self._mask(
+            lambda _, text: text[:1] in ESCAPE_CHARS)
         self.ids_by_text: dict[str, list[int]] = {}
         for token_id in np.flatnonzero(self.usable_mask):
             text = self.texts[token_id]

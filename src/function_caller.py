@@ -21,7 +21,13 @@ from typing import Any
 
 from llm_sdk import Small_LLM_Model
 
-from src.constraints import ChoiceConstraint, Constraint, NumberConstraint
+from src.constraints import (
+    BooleanConstraint,
+    ChoiceConstraint,
+    Constraint,
+    NumberConstraint,
+    StringConstraint,
+)
 from src.decoder import ConstrainedDecoder
 from src.errors import SchemaError
 from src.models import FunctionCall, FunctionDefinition, ParameterSpec
@@ -72,8 +78,10 @@ class FunctionCaller:
         match spec.type:
             case "number":
                 return NumberConstraint(self.vocab, terminator)
-            # TODO step 6: case "string": StringConstraint(vocab, terminator)
-            # TODO step 7: case "boolean": BooleanConstraint(...)
+            case "string":
+                return StringConstraint(self.vocab, terminator)
+            case "boolean":
+                return BooleanConstraint(self.vocab, terminator)
             case _:
                 raise SchemaError(f"type {spec.type!r} is not supported yet")
 
@@ -107,4 +115,3 @@ class FunctionCaller:
             parameters[arg_name], ids = self.decoder.generate(ids, constraint)
         return FunctionCall(
             prompt=user_prompt, name=name, parameters=parameters)
-    
