@@ -1,9 +1,29 @@
-"""High level: one natural-language prompt -> one FunctionCall."""
+"""High level: one natural-language prompt -> one FunctionCall.
+
+The JSON answer is written in pieces. Some pieces are FORCED (we append
+them ourselves, the model has no choice), the others are GENERATED
+under a constraint. For fn_add_numbers(a, b):
+
+    {"name": "          forced    (end of the context, prompt_builder)
+    fn_add_numbers"     generated (ChoiceConstraint, terminator '"')
+    , "parameters": {"a":   forced
+     2,                 generated (NumberConstraint, terminator ',')
+     "b":               forced
+     3}                 generated (NumberConstraint, terminator '}')
+    }                   forced
+
+Contract shared by every VALUE constraint: it starts right after the
+':' of its key (so it may begin with a space) and it ends with its
+terminator, which the model writes itself.
+"""
+
+from typing import Any
 
 from llm_sdk import Small_LLM_Model
 
-from src.constraints import ChoiceConstraint, Constraint
+from src.constraints import ChoiceConstraint, Constraint, NumberConstraint
 from src.decoder import ConstrainedDecoder
+from src.errors import SchemaError
 from src.models import FunctionCall, FunctionDefinition, ParameterSpec
 from src.prompt_builder import build_context
 from src.vocabulary import Vocabulary
@@ -34,26 +54,57 @@ class FunctionCaller:
         ids: list[int] = tensor[0].tolist()
         return ids
 
-    def _constraint_for(self, spec: ParameterSpec) -> Constraint:
+    def _constraint_for(
+        self,
+        spec: ParameterSpec,
+        terminator: str,
+    ) -> Constraint:
         """Return a fresh constraint matching a parameter type.
 
-        TODO: one branch per supported type. This is THE place to
-        touch when the evaluator asks you to support a new type.
+        A new object every time: a constraint remembers what it has
+        generated, so it can never be reused for another value.
+        This is THE place to touch to support a new type (and the
+        ParamType Literal in models.py).
+
+        Raises:
+            SchemaError: the type has no constraint yet.
         """
-        raise NotImplementedError
+        match spec.type:
+            case "number":
+                return NumberConstraint(self.vocab, terminator)
+            # TODO step 6: case "string": StringConstraint(vocab, terminator)
+            # TODO step 7: case "boolean": BooleanConstraint(...)
+            case _:
+                raise SchemaError(f"type {spec.type!r} is not supported yet")
 
     def call(self, user_prompt: str) -> FunctionCall:
         """Translate one prompt into a function call.
 
-        Phase 1 - the context ends with '{"name": "': the model writes
-            one of the function names followed by the closing quote.
-        Phase 2 - TODO: for each parameter of the chosen function,
-            append forced text (', "parameters": {"a": ' ...) and
-            generate the value with _constraint_for(spec).
+        Phase 1 - choose the function name.
+        Phase 2 - generate each argument, in the order of the definition.
         """
         context = build_context(user_prompt, list(self.functions.values()))
         ids = self._encode(context)
+
         name_choice = ChoiceConstraint(
             self.vocab, list(self.functions), terminator='"')
         name, ids = self.decoder.generate(ids, name_choice)
-        return FunctionCall(prompt=user_prompt, name=name, parameters={})
+        function = self.functions[name]
+
+        names = list(function.parameters)
+        if not names:
+            return FunctionCall(prompt=user_prompt, name=name, parameters={})
+
+        parameters: dict[str, Any] = {}
+        forced = ', "parameters": {'
+        for index, arg_name in enumerate(names):
+            if index > 0:
+                forced = " "
+            ids += self._encode(f'{forced}"{arg_name}":')
+            is_last = index == len(names) - 1
+            constraint = self._constraint_for(
+                function.parameters[arg_name], "}" if is_last else ",")
+            parameters[arg_name], ids = self.decoder.generate(ids, constraint)
+        return FunctionCall(
+            prompt=user_prompt, name=name, parameters=parameters)
+    
