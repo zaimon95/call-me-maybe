@@ -1,0 +1,7 @@
+export CMM_LOC="/goinfre/CMM"
+# export CMM_LOC="/goinfre/$USER-CMM"
+export VIRTUAL_ENV="$CMM_LOC/CMM/venv"
+export UV_PROJECT_ENVIRONMENT="$VIRTUAL_ENV"
+export UV_PYTHON_CACHE_DIR="$CMM_LOC/CMM/uv/cache"
+export UV_CACHE_DIR="$CMM_LOC/CMM/uv/cache"
+export HF_HUB_CACHE="$CMM_LOC/CMM/HF_cache"
