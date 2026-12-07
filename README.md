@@ -231,9 +231,6 @@ looping over 150k tokens in Python.
 
 ### Use of AI
 
-*TODO — describe it honestly, for example:* an AI assistant (Claude)
-was used to discuss the architecture, to explain concepts (byte-level
-BPE, state machines, pydantic, mypy), and to generate a large part of
-the code (skeleton, decoder, vocabulary, constraints, tests), which I
-then read, tested, and can explain line by line. *Adjust to what you
-actually did.*
+AI was used as a learning tool and as verification for coding and errors.
+It was also used to generate a skeleton of the code so that i only had to 
+complete the functions
