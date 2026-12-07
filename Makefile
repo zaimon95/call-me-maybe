@@ -16,7 +16,7 @@ MYPY_EXCLUDE   = --exclude '^\.venv/' --exclude '^llm_sdk/' --exclude '^moulinet
 export UV_PROJECT_ENVIRONMENT := $(VENV)
 export UV_CACHE_DIR := $(GOINFRE)/uv/cache
 export UV_PYTHON_CACHE_DIR := $(GOINFRE)/uv/python-cache
-export HF_HOME := /goinfre/huggingface
+export HF_HOME := $(GOINFRE)/huggingface
 
 install: $(INSTALLED)
 
