@@ -115,8 +115,6 @@ class Vocabulary:
           that follows ':' to the first characters of the value.
         - string_safe_mask: can go inside a JSON string as is: no quote,
           no backslash, no control character.
-        - quote_mask: contains a double quote (candidates to close a
-          string).
         - string_special_mask: contains a quote or a backslash, and no
           control character: the only tokens StringConstraint has to
           check character by character (open, close, escape).
@@ -137,8 +135,6 @@ class Vocabulary:
         self.string_safe_mask = self.usable_mask & self._mask(
             lambda _, text: not any(
                 char in '"\\' or ord(char) < 0x20 for char in text))
-        self.quote_mask = self.usable_mask & self._mask(
-            lambda _, text: '"' in text)
         no_control = self._mask(
             lambda _, text: all(ord(char) >= 0x20 for char in text))
         self.string_special_mask = self.usable_mask & no_control & self._mask(

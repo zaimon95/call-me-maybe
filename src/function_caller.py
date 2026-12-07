@@ -29,10 +29,18 @@ from src.constraints import (
     StringConstraint,
 )
 from src.decoder import ConstrainedDecoder
-from src.errors import SchemaError
+from src.errors import CallMeMaybeError, SchemaError
 from src.models import FunctionCall, FunctionDefinition, ParameterSpec
 from src.prompt_builder import build_context
 from src.vocabulary import Vocabulary
+
+# Value used for an argument that could not be generated (see fallback).
+DEFAULT_VALUES: dict[str, Any] = {
+    "number": 0.0,
+    "integer": 0,
+    "string": "",
+    "boolean": False,
+}
 
 
 class FunctionCaller:
@@ -78,6 +86,8 @@ class FunctionCaller:
         match spec.type:
             case "number":
                 return NumberConstraint(self.vocab, terminator)
+            case "integer":
+                return NumberConstraint(self.vocab, terminator, integer=True)
             case "string":
                 return StringConstraint(self.vocab, terminator)
             case "boolean":
@@ -105,13 +115,42 @@ class FunctionCaller:
 
         parameters: dict[str, Any] = {}
         forced = ', "parameters": {'
-        for index, arg_name in enumerate(names):
-            if index > 0:
-                forced = " "
-            ids += self._encode(f'{forced}"{arg_name}":')
-            is_last = index == len(names) - 1
-            constraint = self._constraint_for(
-                function.parameters[arg_name], "}" if is_last else ",")
-            parameters[arg_name], ids = self.decoder.generate(ids, constraint)
+        try:
+            for index, arg_name in enumerate(names):
+                if index > 0:
+                    forced = " "
+                ids += self._encode(f'{forced}"{arg_name}":')
+                is_last = index == len(names) - 1
+                constraint = self._constraint_for(
+                    function.parameters[arg_name], "}" if is_last else ",")
+                parameters[arg_name], ids = self.decoder.generate(
+                    ids, constraint)
+        except CallMeMaybeError:
+            # Keep the arguments already generated, default the rest.
+            return self.fallback(user_prompt, name, parameters)
         return FunctionCall(
             prompt=user_prompt, name=name, parameters=parameters)
+
+    def fallback(
+        self,
+        user_prompt: str,
+        name: str | None = None,
+        known: dict[str, Any] | None = None,
+    ) -> FunctionCall:
+        """Build a schema-valid call when generation failed.
+
+        Every prompt MUST get one entry, in the input order: the
+        moulinette pairs answers and expected calls by position, so a
+        missing entry would shift (and fail) every following one.
+        The function is the one already chosen if any (else the first
+        one); missing arguments get a neutral value of the right type.
+        """
+        function = self.functions.get(name or "") or next(
+            iter(self.functions.values()))
+        known = known or {}
+        parameters = {
+            arg: known.get(arg, DEFAULT_VALUES.get(spec.type, ""))
+            for arg, spec in function.parameters.items()
+        }
+        return FunctionCall(
+            prompt=user_prompt, name=function.name, parameters=parameters)

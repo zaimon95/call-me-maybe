@@ -35,7 +35,13 @@ class StringConstraint(Constraint):
         self.content = ""
         self.special = np.flatnonzero(vocab.string_special_mask)
         self.escapes = np.flatnonzero(vocab.escape_start_mask)
-        self.terminator_ids = vocab.ids_by_text.get(terminator, [])
+        # Outside the content: tokens with a quote or a backslash, the
+        # terminator, and the lone space allowed before the opening quote.
+        self.outside = np.concatenate((
+            self.special,
+            np.asarray(vocab.ids_by_text.get(terminator, []), dtype=int),
+            np.asarray(vocab.ids_by_text.get(" ", []), dtype=int),
+        ))
 
     def _step(self, state: str, written: int, char: str) -> tuple[str, int]:
         """Return the state after one character ('refused' if invalid).
@@ -87,8 +93,7 @@ class StringConstraint(Constraint):
             candidates = self.escapes
         else:
             mask = np.zeros(self.vocab.size, dtype=np.bool_)
-            candidates = np.concatenate(
-                (self.special, np.asarray(self.terminator_ids, dtype=int)))
+            candidates = self.outside
         for token_id in candidates:
             if self._run(self.vocab.texts[token_id]) is not None:
                 mask[token_id] = True

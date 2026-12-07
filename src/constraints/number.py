@@ -42,11 +42,19 @@ def char_class(char: str) -> str:
     }.get(char, "other")
 
 
-def run(state: str, text: str) -> str | None:
-    """Feed text to the state machine; None as soon as it is refused."""
+# States an integer may never reach: no fraction, no exponent.
+NOT_INTEGER_STATES = frozenset({"dot", "exp"})
+
+
+def run(state: str, text: str, integer: bool = False) -> str | None:
+    """Feed text to the state machine; None as soon as it is refused.
+
+    With integer=True, the '.' and 'e' branches are closed.
+    """
     for char in text:
         next_state = TRANSITIONS[state].get(char_class(char))
-        if next_state is None:
+        if next_state is None or (
+                integer and next_state in NOT_INTEGER_STATES):
             return None
         state = next_state
     return state
@@ -63,10 +71,20 @@ class NumberConstraint(Constraint):
     so the caller continues the JSON right after it.
     """
 
-    def __init__(self, vocab: Vocabulary, terminator: str) -> None:
-        """Prepare the state machine and the candidate tokens."""
+    def __init__(
+        self,
+        vocab: Vocabulary,
+        terminator: str,
+        integer: bool = False,
+    ) -> None:
+        """Prepare the state machine and the candidate tokens.
+
+        integer=True is used for the "integer" type: digits only (with
+        an optional minus), and value() returns an int.
+        """
         super().__init__(vocab)
         self.terminator = terminator
+        self.integer = integer
         self.state = "start"
         self.number = ""
         self.finished = False
@@ -83,7 +101,8 @@ class NumberConstraint(Constraint):
         """
         mask = np.zeros(self.vocab.size, dtype=np.bool_)
         for token_id in self.candidates:
-            if run(self.state, self.vocab.texts[token_id]) is not None:
+            if run(self.state, self.vocab.texts[token_id],
+                   self.integer) is not None:
                 mask[token_id] = True
         if self.state in COMPLETE_STATES:
             mask[self.terminator_ids] = True
@@ -96,7 +115,7 @@ class NumberConstraint(Constraint):
         if text == self.terminator and self.state in COMPLETE_STATES:
             self.finished = True
             return
-        next_state = run(self.state, text)
+        next_state = run(self.state, text, self.integer)
         if next_state is None:
             raise GenerationError(f"token {text!r} breaks the number")
         self.state = next_state
@@ -106,13 +125,16 @@ class NumberConstraint(Constraint):
         """True once the terminator has been written."""
         return self.finished
 
-    def value(self) -> float:
+    def value(self) -> float | int:
         """Convert to float: the subject expects 2.0, not 2.
+        (An "integer" parameter gives an int instead.)
 
         Raises:
             GenerationError: the number is too large for a float
                 (json would write it as Infinity, which is not JSON).
         """
+        if self.integer:
+            return int(self.number)
         number = float(self.number)
         if not math.isfinite(number):
             raise GenerationError(f"number {self.number!r} is too large")

@@ -171,10 +171,18 @@ def test_number_too_large(vocab: Vocabulary) -> None:
 # --------------------------------------------------------------------------
 
 def test_string_must_open_with_quote(vocab: Vocabulary) -> None:
-    """Before the opening quote: only tokens starting with a quote or
-    a space + quote. '",' is valid here: a string starting with ','."""
+    """Before the opening quote: a lone space, or tokens starting with
+    a quote or a space + quote. '",' is valid: a string starting with
+    ','."""
     string = StringConstraint(vocab, ",")
-    assert allowed(string) == {'"', ' "', '"Hi', '""', '",', '"}'}
+    assert allowed(string) == {" ", '"', ' "', '"Hi', '""', '",', '"}'}
+
+
+def test_string_space_then_quote(vocab: Vocabulary) -> None:
+    """The space and the opening quote can come as two tokens."""
+    string = StringConstraint(vocab, "}")
+    feed(string, " ", '"Hi', '"}')
+    assert string.value() == "Hi"
 
 
 def test_string_simple(vocab: Vocabulary) -> None:
@@ -243,4 +251,18 @@ def test_boolean_false_in_pieces(vocab: Vocabulary) -> None:
     assert "hello" not in allowed(boolean)
     feed(boolean, "false", ",")
     assert boolean.value() is False
-    
+
+
+# --------------------------------------------------------------------------
+# NumberConstraint, integer mode
+# --------------------------------------------------------------------------
+
+def test_integer_refuses_dot_and_exponent(vocab: Vocabulary) -> None:
+    """An "integer" parameter: no '.', no 'e', value is an int."""
+    number = NumberConstraint(vocab, "}", integer=True)
+    feed(number, " -", "12")
+    assert "." not in allowed(number)
+    assert "e" not in allowed(number)
+    feed(number, "}")
+    value = number.value()
+    assert value == -12 and isinstance(value, int)

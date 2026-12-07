@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 # Types allowed in functions_definition.json. Every value listed here
 # must have a branch in FunctionCaller._constraint_for.
-ParamType = Literal["number", "string", "boolean"]
+ParamType = Literal["number", "integer", "string", "boolean"]
 
 
 class ParameterSpec(BaseModel):

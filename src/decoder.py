@@ -40,14 +40,21 @@ class ConstrainedDecoder:
         for _ in range(self.max_tokens):
             if constraint.is_complete():
                 return constraint.value(), ids
-            logits = np.asarray(
-                self.model.get_logits_from_input_ids(ids), dtype=np.float32)
             mask = constraint.allowed_mask()
-            if not mask.any():
+            allowed = np.flatnonzero(mask)
+            if allowed.size == 0:
                 raise GenerationError(
                     f"no token allowed after {constraint.generated!r}")
-            logits[~mask] = -np.inf
-            token = int(np.argmax(logits))
+            if allowed.size == 1:
+                # Only one possible token: the model has no choice, so
+                # we skip the (expensive) forward pass entirely.
+                token = int(allowed[0])
+            else:
+                logits = np.asarray(
+                    self.model.get_logits_from_input_ids(ids),
+                    dtype=np.float32)
+                logits[~mask] = -np.inf
+                token = int(np.argmax(logits))
             ids.append(token)
             constraint.advance(token)
         if constraint.is_complete():
